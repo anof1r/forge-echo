@@ -15,8 +15,8 @@ export interface PlaybackProgress {
 
 export interface VoiceHandle {
   stop(fadeOutMs: number): void;
-  pause(): void;
-  resume(): void;
+  pause(fadeOutMs?: number): void;
+  resume(fadeInMs?: number): void;
 }
 
 // Abstraction over the browser audio stack so playback rules can be tested without a browser.

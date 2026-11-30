@@ -9,6 +9,7 @@ import { perceivedVolumeGain } from './perceived-volume';
 import { StageStateService } from '../data/stage-state.service';
 
 const MANUAL_FADE_MS = 4000;
+const PAUSE_FADE_MS = 800;
 
 @Injectable({ providedIn: 'root' })
 export class PlaybackService {
@@ -60,12 +61,12 @@ export class PlaybackService {
 
   togglePause(): void {
     if (this.paused()) {
-      this.voice?.resume();
+      this.voice?.resume(PAUSE_FADE_MS);
       this.paused.set(false);
       return;
     }
     if (this.voice && this.nowPlaying()) {
-      this.voice.pause();
+      this.voice.pause(PAUSE_FADE_MS);
       this.paused.set(true);
       return;
     }
@@ -136,7 +137,7 @@ export class PlaybackService {
         this.nowPlayingProgress.set(null);
       },
       (progress) => {
-        if (generation === this.generation) this.nowPlayingProgress.set(progress);
+        if (generation === this.generation && !this.paused()) this.nowPlayingProgress.set(progress);
       },
     );
     this.nowPlaying.set(track);

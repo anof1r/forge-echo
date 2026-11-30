@@ -62,6 +62,7 @@ export class WebAudioBackend extends AudioBackend {
     let stopping = false;
     let paused = false;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let pauseTimer: ReturnType<typeof setTimeout> | null = null;
     const voice: ActiveVoice = { recover: () => recover() };
 
     const finish = (): void => {
@@ -69,6 +70,7 @@ export class WebAudioBackend extends AudioBackend {
       finished = true;
       listeners.abort();
       if (timer) clearInterval(timer);
+      if (pauseTimer) clearTimeout(pauseTimer);
       this.voices.delete(voice);
       element.pause();
       element.playbackRate = 1;
@@ -93,14 +95,14 @@ export class WebAudioBackend extends AudioBackend {
         'loadedmetadata',
         () => {
           element.currentTime = Math.max(position, request.startMs / 1000);
-          void element.play();
+          if (!paused) void element.play();
         },
         { once: true, ...options },
       );
       element.src = request.url;
       if (!stopping) {
         gain.gain.cancelScheduledValues(0);
-        gain.gain.value = request.volume;
+        gain.gain.value = paused ? 0 : request.volume;
       }
     };
 
@@ -121,6 +123,7 @@ export class WebAudioBackend extends AudioBackend {
       const endSeconds = request.endMs === null ? null : request.endMs / 1000;
       let lastProgressAt = 0;
       timer = setInterval(() => {
+        if (paused || element.paused) return;
         if (endSeconds !== null && element.currentTime >= endSeconds) restartOrFinish();
         if (!onProgress || finished || !Number.isFinite(element.currentTime)) return;
         const now = Date.now();
@@ -144,24 +147,43 @@ export class WebAudioBackend extends AudioBackend {
     }, finish);
 
     return {
-      pause: (): void => {
+      pause: (fadeOutMs = 0): void => {
         if (finished || paused || stopping) return;
         paused = true;
-        element.pause();
+        const now = context.currentTime;
+        gain.gain.cancelAndHoldAtTime(now);
+        const current = gain.gain.value;
+        if (fadeOutMs <= 0) {
+          gain.gain.setValueAtTime(0, now);
+          element.pause();
+        } else {
+          gain.gain.setValueCurveAtTime(fadeCurve('out', current), now, fadeOutMs / 1000);
+          pauseTimer = setTimeout(() => {
+            if (!finished && paused) element.pause();
+          }, fadeOutMs);
+        }
         if (typeof navigator !== 'undefined' && navigator.mediaSession) navigator.mediaSession.playbackState = 'paused';
       },
-      resume: (): void => {
+      resume: (fadeInMs = 0): void => {
         if (finished || !paused || stopping) return;
         paused = false;
-        void element.play().then(() => this.announce(), finish);
+        if (pauseTimer) clearTimeout(pauseTimer);
+        void element.play().then(() => {
+          this.announce();
+          if (finished || paused || fadeInMs <= 0) return;
+          const now = context.currentTime;
+          gain.gain.cancelAndHoldAtTime(now);
+          gain.gain.linearRampToValueAtTime(request.volume, now + fadeInMs / 1000);
+        }, finish);
       },
       stop: (fadeOutMs: number): void => {
         if (finished) return;
         if (fadeOutMs <= 0) return finish();
+        if (pauseTimer) clearTimeout(pauseTimer);
         stopping = true;
         const now = context.currentTime;
+        gain.gain.cancelAndHoldAtTime(now);
         const current = gain.gain.value;
-        gain.gain.cancelScheduledValues(now);
         gain.gain.setValueCurveAtTime(fadeCurve('out', current), now, fadeOutMs / 1000);
         setTimeout(finish, fadeOutMs + 50);
       },

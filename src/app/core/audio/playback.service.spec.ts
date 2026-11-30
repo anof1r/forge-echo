@@ -10,6 +10,8 @@ import { StageStateService } from '../data/stage-state.service';
 class FakeVoice implements VoiceHandle {
   stoppedWith: number | null = null;
   paused = false;
+  pausedWith: number | null = null;
+  resumedWith: number | null = null;
   constructor(
     readonly request: PlayRequest,
     readonly onEnded: () => void,
@@ -18,8 +20,8 @@ class FakeVoice implements VoiceHandle {
   stop(fadeOutMs: number): void {
     this.stoppedWith = fadeOutMs;
   }
-  pause(): void { this.paused = true; }
-  resume(): void { this.paused = false; }
+  pause(fadeOutMs: number): void { this.paused = true; this.pausedWith = fadeOutMs; }
+  resume(fadeInMs: number): void { this.paused = false; this.resumedWith = fadeInMs; }
   reportProgress(progress: PlaybackProgress): void { this.onProgress?.(progress); }
 }
 
@@ -203,6 +205,8 @@ describe('PlaybackService', () => {
     expect(service.paused()).toBe(false);
     expect(service.manual()).toBe(false);
     expect(backend.voices).toHaveLength(1);
+    expect(backend.voices[0].pausedWith).toBe(800);
+    expect(backend.voices[0].resumedWith).toBe(800);
   });
 
   it('resumes playback when a new scene selects a different ambient track', async () => {
@@ -233,6 +237,24 @@ describe('PlaybackService', () => {
     // Assert
     expect(progress).toEqual({ positionMs: 65000, durationMs: 190000 });
     expect(service.nowPlayingProgress()).toBeNull();
+  });
+
+  it('freezes the displayed playback time while paused and resumes updates afterward', async () => {
+    // Arrange
+    await service.startSession();
+    select('s1');
+    backend.voices[0].reportProgress({ positionMs: 65000, durationMs: 190000 });
+
+    // Act
+    service.togglePause();
+    backend.voices[0].reportProgress({ positionMs: 66000, durationMs: 190000 });
+    const progressWhilePaused = service.nowPlayingProgress();
+    service.togglePause();
+    backend.voices[0].reportProgress({ positionMs: 67000, durationMs: 190000 });
+
+    // Assert
+    expect(progressWhilePaused).toEqual({ positionMs: 65000, durationMs: 190000 });
+    expect(service.nowPlayingProgress()).toEqual({ positionMs: 67000, durationMs: 190000 });
   });
 
   it('returning to auto switches to the track of the current slide', async () => {
